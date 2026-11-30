@@ -372,7 +372,8 @@ function banniere(){
   const sel = document.getElementById("aw-jour");
   if(!src) return;
   if(A.pret()){
-    const horsLigne = A.dernierEtat ? `<b>Service hors ligne</b> : dernier état réel connu, reçu le ${fmtInstant(A.dernierEtat)}. ` : "";
+    const horsLigne = (A.dernierEtat ? `<b>Service hors ligne</b> : dernier état réel connu, reçu le ${fmtInstant(A.dernierEtat)}. ` : "")
+      + (A.compteHorsService ? `<b>Connecté hors service</b> : les actions qui enregistrent (alertes, administration) attendent le retour du service. ` : "");
     const I = A.jour.instants, hh = I.map(x => `${String(Math.floor(x.heure_locale)).padStart(2,"0")} h`).join(", ");
     if(A.jour.archive){
       const maj = fmtInstant(A.jour.mis_a_jour_utc);
@@ -846,6 +847,12 @@ const MESSAGES_COMPTE = {
   "lien invalide ou deja utilise": "Ce lien n'est pas valable ou a déjà servi. Demandez-en un nouveau.",
   "lien expire : demandez un nouveau lien": "Ce lien a expiré. Demandez-en un nouveau.",
   "mot de passe : 8 caracteres au moins, dont un chiffre": "Le mot de passe doit faire 8 caractères au moins, dont un chiffre.",
+  // connexion quand le service de calcul est arrêté (Worker, comptes_hors_service.js ; demande d'Ines du 29/11/2026)
+  "connexion hors service impossible : adresse ou mot de passe incorrect, ou compte pas encore disponible hors service (connectez-vous une fois quand le service est en marche)":
+    "Le service de calcul est arrêté. E-mail ou mot de passe incorrect, ou ce compte n'est pas encore disponible hors service : connectez-vous une fois quand le service est en marche.",
+  "action impossible hors service : le service de calcul est arrete ; reconnectez-vous quand il sera en marche":
+    "Action impossible hors service : le service de calcul est arrêté. Reconnectez-vous quand il sera en marche.",
+  "session hors service expiree : reconnectez-vous": "Votre session hors service a expiré : reconnectez-vous.",
 };
 const message = e => MESSAGES_COMPTE[e] || e;
 A.connexionServeur = async (email, mdp) => {
@@ -853,8 +860,16 @@ A.connexionServeur = async (email, mdp) => {
   const d = await postJSON("/comptes/connexion", { email, mot_de_passe: mdp });
   if(d.erreur) return { erreur: message(d.erreur), nonVerifie: d.statut === 403 };
   poserSession(d.cle);
+  marquerHorsService(!!d.hors_service);
   return d;
 };
+// session « hors service » : ouverte par le Worker quand le service de calcul est arrêté (comptes_hors_service.js) ;
+// la page lit alors le dernier état réel connu ; les actions qui enregistrent attendent le retour du service
+function marquerHorsService(hs){
+  A.compteHorsService = hs;
+  try { document.dispatchEvent(new CustomEvent("atom:compte-hors-service", { detail: { horsService: hs } })); } catch(e) {}
+  try { banniere(); } catch(e) {}
+}
 A.inscriptionServeur = async (nom, email, mdp, role) => {
   const d = await postJSON("/comptes", { email, mot_de_passe: mdp, nom, role: ["public", "agri", "eolien"].includes(role) ? role : "public" });
   return d.erreur ? { erreur: message(d.erreur) } : d;
@@ -863,11 +878,11 @@ A.verifierEmail = async jeton => { const d = await postJSON("/comptes/verificati
 A.renvoyerVerification = async email => { const d = await postJSON("/comptes/verification/renvoi", { email }); return d.erreur ? { erreur: message(d.erreur) } : d; };
 A.motDePasseOublie = async email => { const d = await postJSON("/comptes/mot-de-passe/oubli", { email }); return d.erreur ? { erreur: message(d.erreur) } : d; };
 A.nouveauMotDePasse = async (jeton, mdp) => { const d = await postJSON("/comptes/mot-de-passe/reinitialisation", { jeton, mot_de_passe: mdp }); return d.erreur ? { erreur: message(d.erreur) } : d; };
-A.deconnexionServeur = () => { if(session()){ postJSON("/comptes/deconnexion").catch(() => {}); poserSession(null); } };
+A.deconnexionServeur = () => { if(session()){ postJSON("/comptes/deconnexion").catch(() => {}); poserSession(null); } marquerHorsService(false); };
 // session gardée dans ce navigateur : le compte est relu sur le serveur au démarrage
 A.compteCourant = async () => {
   if(!session()) return null;
-  try { const d = await get("/comptes/moi", 15000); if(!d.compte) poserSession(null); return d.compte || null; }
+  try { const d = await get("/comptes/moi", 15000); if(!d.compte) poserSession(null); if(d.compte) marquerHorsService(!!d.hors_service); return d.compte || null; }
   catch(e){ if(e.auth) poserSession(null); return null; }
 };
 // alertes SMS du compte connecté (/api/comptes/moi/abonnements)

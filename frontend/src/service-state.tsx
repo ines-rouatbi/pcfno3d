@@ -41,6 +41,13 @@ export function ServiceState({ state }: { state: WorkspaceState }) {
   const etat = (state.service?.etat && state.service.etat in TEXTES ? state.service.etat : 'hors_ligne') as keyof typeof TEXTES;
   const t = TEXTES[etat];
   const [verifie, setVerifie] = useState<string>('');
+  // compte ouvert par le Worker pendant que le service est arrêté (comptes_hors_service.js, demande d'Ines du 29/11/2026)
+  const [horsService, setHorsService] = useState<boolean>(() => !!(window as any).ATOM?.compteHorsService);
+  useEffect(() => {
+    const suivre = (e: Event) => setHorsService(!!(e as CustomEvent).detail?.horsService);
+    document.addEventListener('atom:compte-hors-service', suivre);
+    return () => document.removeEventListener('atom:compte-hors-service', suivre);
+  }, []);
 
   // revérifie le service toutes les minutes ; dès que le modèle répond, la page se recharge
   useEffect(() => {
@@ -63,6 +70,7 @@ export function ServiceState({ state }: { state: WorkspaceState }) {
       <span className={`service-badge is-${etat}`}><span aria-hidden="true"/>{etat === 'modele_absent' ? 'Installation en cours' : etat === 'cle' ? 'Accès réservé' : 'Hors ligne'}</span>
       <h2>{t.titre}</h2>
       <p>{t.texte}</p>
+      {horsService && <p><b>Connecté hors service</b> : votre compte est ouvert, mais les actions qui enregistrent (alertes, administration) attendent le retour du service.</p>}
       {etat === 'hors_ligne' && state.service?.detail && <p className="service-detail">Détail technique : {state.service.detail}</p>}
       <div className="service-actions">
         {etat === 'cle'
